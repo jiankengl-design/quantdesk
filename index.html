@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QuantDesk — Portfolio Analytics &amp; FIRE Monte Carlo</title>
+<meta name="description" content="Zero-dependency, offline quant portfolio analytics + FIRE Monte Carlo dashboard. Educational only." />
+<link rel="stylesheet" href="css/quantdesk.css" />
+</head>
+<body data-palette="cbSafe">
+
+<a href="#panel-positions" class="skip-link">Skip to content</a>
+
+<header class="topbar">
+  <div class="brand">
+    <h1 class="logo">Quant<b>Desk</b></h1>
+    <span class="tag">portfolio analytics · FIRE Monte Carlo · offline</span>
+  </div>
+  <div class="kpis" id="kpis" aria-live="polite">
+    <div class="kpi"><span class="label">Portfolio</span><span class="value num" id="kpiValue">—</span></div>
+    <div class="kpi"><span class="label">Exp. return</span><span class="value num" id="kpiReturn">—</span></div>
+    <div class="kpi"><span class="label">Volatility</span><span class="value num" id="kpiVol">—</span></div>
+    <div class="kpi"><span class="label">Sharpe</span><span class="value num" id="kpiSharpe">—</span></div>
+    <div class="kpi"><span class="label">→ $1M goal</span><span class="value num" id="kpiGoal">—</span></div>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="QuantDesk sections">
+  <button role="tab" id="tab-positions"  aria-controls="panel-positions"  aria-selected="true">Positions</button>
+  <button role="tab" id="tab-allocation" aria-controls="panel-allocation" aria-selected="false" tabindex="-1">Allocation</button>
+  <button role="tab" id="tab-optimize"   aria-controls="panel-optimize"   aria-selected="false" tabindex="-1">Optimize</button>
+  <button role="tab" id="tab-risk"       aria-controls="panel-risk"       aria-selected="false" tabindex="-1">Risk</button>
+  <button role="tab" id="tab-plan"       aria-controls="panel-plan"       aria-selected="false" tabindex="-1">FIRE Plan</button>
+  <button role="tab" id="tab-settings"   aria-controls="panel-settings"   aria-selected="false" tabindex="-1">Settings</button>
+</nav>
+
+<main>
+  <!-- ============ POSITIONS ============ -->
+  <section class="tabpanel active" id="panel-positions" role="tabpanel" aria-labelledby="tab-positions" tabindex="0">
+    <div class="panel">
+      <h2>Holdings blotter <span class="hint">add any ticker, edit any cell — everything recomputes live</span></h2>
+
+      <!-- Add-a-stock control with offline autocomplete -->
+      <form class="add-row" id="addForm" autocomplete="off">
+        <div class="autocomplete">
+          <label class="visually-hidden" for="addTicker">Add ticker</label>
+          <input type="text" id="addTicker" placeholder="Add a ticker or company — e.g. AAPL, Nvidia, VOO"
+                 role="combobox" aria-expanded="false" aria-controls="acList" aria-autocomplete="list" aria-label="Add ticker or company" />
+          <ul class="ac-list" id="acList" role="listbox" hidden></ul>
+        </div>
+        <button class="btn" type="submit" id="addBtn">+ Add</button>
+        <button class="btn ghost" type="button" id="refreshBtn" title="Fetch latest prices (needs the page hosted over http/https and an internet connection)">↻ Refresh prices</button>
+        <span class="add-hint dim" id="addHint">284 tickers offline · or type any symbol</span>
+      </form>
+      <p class="note" id="priceStatus" role="status"></p>
+
+      <div class="table-wrap">
+        <table class="blotter" id="blotter">
+          <thead>
+            <tr>
+              <th class="tk" scope="col">Ticker</th><th scope="col">Name</th><th scope="col">Shares</th><th scope="col">Price</th>
+              <th scope="col">Value</th><th scope="col">Weight</th><th scope="col">Exp.Ret</th><th scope="col">Vol</th><th scope="col">Bucket</th><th scope="col"><span class="visually-hidden">Remove</span></th>
+            </tr>
+          </thead>
+          <tbody id="blotterBody"></tbody>
+          <tfoot><tr><td class="tk">TOTAL</td><td></td><td></td><td></td><td class="num" id="totVal"></td><td class="num">100%</td><td class="num" id="totRet"></td><td class="num" id="totVol"></td><td></td><td></td></tr></tfoot>
+        </table>
+      </div>
+      <p class="note">w<sup>T</sup>Σw portfolio vol vs. the weighted-average of individual vols quantifies the (small) diversification benefit in a correlated book. New tickers get sector-based default correlations (editable in the heatmap).</p>
+      <p class="note" id="pdNote" role="status"></p>
+    </div>
+  </section>
+
+  <!-- ============ ALLOCATION ============ -->
+  <section class="tabpanel" id="panel-allocation" role="tabpanel" aria-labelledby="tab-allocation" tabindex="0">
+    <div class="grid grid-2">
+      <div class="panel">
+        <h2>Concentration by bucket</h2>
+        <div class="concbar" id="concBar" role="img" aria-label="Allocation by bucket"></div>
+        <div class="conc-legend" id="concLegend"></div>
+        <div class="callout" id="concCallout"></div>
+      </div>
+      <div class="panel">
+        <h2>Diversification reality check</h2>
+        <div class="metrics">
+          <div class="metric"><div class="k">Holdings</div><div class="v" id="mHoldings">—</div><div class="x">positions</div></div>
+          <div class="metric"><div class="k">Effective (HHI)</div><div class="v" id="mEffHoldings">—</div><div class="x">1/Σwᵢ²</div></div>
+          <div class="metric"><div class="k">Diversif. ratio</div><div class="v" id="mDivRatio">—</div><div class="x">≥1; →1 = none</div></div>
+          <div class="metric"><div class="k">Avg correlation</div><div class="v" id="mAvgCorr">—</div><div class="x">off-diagonal</div></div>
+        </div>
+        <div class="callout" id="divCallout"></div>
+      </div>
+      <div class="panel" style="grid-column: 1 / -1;">
+        <h2>Correlation heatmap <span class="hint">illustrative — reinforces the tech/semi cluster</span></h2>
+        <div class="chart-wrap"><canvas id="heatmap" height="440" role="img" aria-label="Correlation matrix of holdings"></canvas></div>
+        <details class="fallback"><summary>Data table fallback</summary><div id="heatmapTable"></div></details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ OPTIMIZE ============ -->
+  <section class="tabpanel" id="panel-optimize" role="tabpanel" aria-labelledby="tab-optimize" tabindex="0">
+    <div class="grid grid-2">
+      <div class="panel" style="grid-column: 1 / -1;">
+        <h2>Efficient frontier <span class="hint">long-only Monte-Carlo cloud (colored by Sharpe) · GMV · max-Sharpe · your portfolio</span></h2>
+        <div class="chart-wrap"><canvas id="frontier" height="420" role="img" aria-label="Efficient frontier scatter plot"></canvas></div>
+        <details class="fallback"><summary>Data table fallback</summary><div id="frontierTable"></div></details>
+      </div>
+      <div class="panel">
+        <h2>Ledoit-Wolf shrinkage <span class="hint">tames knife-edge weights</span></h2>
+        <div class="control">
+          <label for="shrinkSlider">Shrinkage δ <span class="val" id="shrinkVal">0.40</span></label>
+          <input type="range" id="shrinkSlider" min="0" max="1" step="0.05" value="0.40" />
+        </div>
+        <p class="note">δ=0 uses the raw sample covariance (knife-edge, often singular for ~11 correlated names); δ=1 shrinks fully to a constant-correlation target. Higher δ → more stable, less extreme optimal weights.</p>
+        <div id="optWeights" class="metrics" style="margin-top:12px;"></div>
+      </div>
+      <div class="panel">
+        <h2>Max-Sharpe portfolio <span class="hint">long-only</span></h2>
+        <div class="metrics" id="optStats"></div>
+        <div class="callout" id="optCallout"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ RISK ============ -->
+  <section class="tabpanel" id="panel-risk" role="tabpanel" aria-labelledby="tab-risk" tabindex="0">
+    <div class="grid grid-2">
+      <div class="panel">
+        <h2>Risk &amp; return metrics <span class="hint">on an illustrative daily series</span></h2>
+        <div class="metrics" id="riskMetrics"></div>
+      </div>
+      <div class="panel">
+        <h2>Value-at-Risk (1-day, 95%) <span class="hint">three methods — the gap = fat-tail risk</span></h2>
+        <div class="metrics" id="varMetrics"></div>
+        <p class="note" id="varNote"></p>
+      </div>
+      <div class="panel" style="grid-column: 1 / -1;">
+        <h2>Return distribution <span class="hint">loss region shaded · VaR cutoffs marked</span></h2>
+        <div class="chart-wrap"><canvas id="histogram" height="320" role="img" aria-label="Return distribution histogram"></canvas></div>
+        <details class="fallback"><summary>Data summary fallback</summary><div id="histogramTable"></div></details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ FIRE PLAN ============ -->
+  <section class="tabpanel" id="panel-plan" role="tabpanel" aria-labelledby="tab-plan" tabindex="0">
+    <div class="grid grid-2">
+      <div class="panel">
+        <h2>Simulation controls</h2>
+        <div class="control"><label for="sInit">Initial net worth <span class="val num" id="vInit"></span></label><input type="range" id="sInit" min="0" max="100000" step="500" /></div>
+        <div class="control"><label for="sContrib">Annual contribution <span class="val num" id="vContrib"></span></label><input type="range" id="sContrib" min="0" max="120000" step="1000" /></div>
+        <div class="control"><label for="sYears">Horizon (years) <span class="val num" id="vYears"></span></label><input type="range" id="sYears" min="1" max="40" step="1" /></div>
+        <div class="control"><label for="sTarget">Target <span class="val num" id="vTarget"></span></label><input type="range" id="sTarget" min="100000" max="3000000" step="50000" /></div>
+        <div class="control">
+          <label for="sEngine">Return engine</label>
+          <select id="sEngine"><option value="0">Gaussian (GBM)</option><option value="5">Fat-tailed (Student-t, ν=5)</option><option value="8">Fat-tailed (Student-t, ν=8)</option></select>
+        </div>
+        <div class="toggle-row">
+          <label><input type="checkbox" id="sReal" /> Real (inflation-adj) dollars</label>
+        </div>
+        <p class="note">Seeded PRNG → reproducible. <span id="planMeta"></span></p>
+      </div>
+      <div class="panel">
+        <h2>Outcome</h2>
+        <div class="metrics" id="planStats"></div>
+        <div class="callout" id="planCallout"></div>
+        <div class="callout warn" id="goalSeekCallout"></div>
+      </div>
+      <div class="panel" style="grid-column: 1 / -1;">
+        <h2>Net-worth percentile fan <span class="hint">10 / 25 / 50 / 75 / 90 percentiles over time · $1M goal line</span></h2>
+        <div class="chart-wrap"><canvas id="fan" height="420" role="img" aria-label="Monte Carlo net worth fan chart"></canvas></div>
+        <details class="fallback"><summary>Data table fallback</summary><div id="fanTable"></div></details>
+      </div>
+      <div class="panel" style="grid-column: 1 / -1;">
+        <h2>60/40 deployment splitter <span class="hint">where your planned $20K lands on the two-asset frontier</span></h2>
+        <div class="control"><label for="sDeploy">VOO weight <span class="val num" id="vDeploy"></span> · QQQM <span class="val num" id="vDeployQ"></span></label><input type="range" id="sDeploy" min="0" max="1" step="0.05" /></div>
+        <div class="metrics" id="deployStats"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="tabpanel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0">
+    <div class="grid grid-2">
+      <div class="panel">
+        <h2>Display &amp; conventions</h2>
+        <div class="control"><label for="cPalette">Color palette</label>
+          <select id="cPalette"><option value="cbSafe">Colorblind-safe (blue/amber)</option><option value="classic">Classic (green/red)</option></select></div>
+        <div class="control"><label for="cRf">Risk-free rate (annual) <span class="val num" id="vRf"></span></label><input type="range" id="cRf" min="0" max="0.08" step="0.001" /></div>
+        <div class="control"><label for="cConf">VaR confidence <span class="val num" id="vConf"></span></label><input type="range" id="cConf" min="0.90" max="0.99" step="0.01" /></div>
+      </div>
+      <div class="panel">
+        <h2>Scenario</h2>
+        <p class="note">Your edits persist to this browser via localStorage (if permitted under file://).</p>
+        <div class="toggle-row">
+          <button class="btn" id="btnSave">Save scenario</button>
+          <button class="btn ghost" id="btnReset">Reset to defaults</button>
+        </div>
+        <p class="note" id="saveStatus"></p>
+      </div>
+    </div>
+  </section>
+
+  <div class="disclaimer">
+    All figures are <b>illustrative and educational</b> — not live market data, not a forecast, not personalized investment advice.
+    Expected returns, volatilities, and correlations are editable placeholders. QuantDesk runs entirely offline in your browser; nothing is transmitted.
+  </div>
+</main>
+
+<!-- Ordered classic-script includes. NEVER type=module: file:// blocks module
+     fetches with a CORS "null" origin error. Strict dependency order. -->
+<script src="js/numerics.js"></script>
+<script src="js/quant.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/universe.js"></script>
+<script src="js/data.js"></script>
+<script src="js/prices.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
